@@ -1,0 +1,14 @@
+.git
+.gitignore
+.github
+.env
+.env.*
+web
+data
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.log
+coverage.out
