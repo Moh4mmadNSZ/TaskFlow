@@ -1,0 +1,128 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 225 25% 98%;
+    --foreground: 224 30% 12%;
+    --card: 0 0% 100%;
+    --card-foreground: 224 30% 12%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 224 30% 12%;
+    --primary: 243 72% 57%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 222 20% 95%;
+    --secondary-foreground: 224 24% 20%;
+    --muted: 222 20% 95%;
+    --muted-foreground: 220 12% 44%;
+    --accent: 243 75% 95%;
+    --accent-foreground: 243 60% 38%;
+    --destructive: 0 72% 50%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 152 58% 34%;
+    --success-foreground: 0 0% 100%;
+    --warning: 32 92% 42%;
+    --warning-foreground: 0 0% 100%;
+    --border: 222 18% 89%;
+    --input: 222 18% 85%;
+    --ring: 243 72% 57%;
+    --radius: 0.8rem;
+  }
+
+  .dark {
+    --background: 224 28% 8%;
+    --foreground: 213 25% 95%;
+    --card: 224 24% 11%;
+    --card-foreground: 213 25% 95%;
+    --popover: 224 26% 10%;
+    --popover-foreground: 213 25% 95%;
+    --primary: 243 78% 68%;
+    --primary-foreground: 224 28% 8%;
+    --secondary: 223 20% 16%;
+    --secondary-foreground: 213 25% 92%;
+    --muted: 223 20% 15%;
+    --muted-foreground: 218 13% 65%;
+    --accent: 243 32% 20%;
+    --accent-foreground: 243 80% 86%;
+    --destructive: 0 68% 55%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 152 52% 46%;
+    --success-foreground: 224 28% 8%;
+    --warning: 36 92% 58%;
+    --warning-foreground: 224 28% 8%;
+    --border: 223 18% 20%;
+    --input: 223 18% 24%;
+    --ring: 243 78% 68%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html {
+    @apply h-full;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply min-h-full bg-background text-foreground antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    background-image:
+      radial-gradient(ellipse 80% 50% at 50% -20%, hsl(var(--primary) / 0.09), transparent),
+      radial-gradient(ellipse 60% 40% at 100% 0%, hsl(199 89% 48% / 0.05), transparent);
+    background-attachment: fixed;
+  }
+
+  ::selection {
+    background: hsl(var(--primary) / 0.22);
+  }
+
+  input[type="date"] {
+    color-scheme: light;
+  }
+
+  .dark input[type="date"] {
+    color-scheme: dark;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer components {
+  .surface {
+    @apply rounded-xl border bg-card text-card-foreground shadow-soft;
+  }
+
+  .muted-panel {
+    @apply rounded-lg border border-dashed bg-muted/40;
+  }
+
+  .field-label {
+    @apply text-sm font-medium leading-none text-foreground;
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+}
