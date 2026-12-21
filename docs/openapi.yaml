@@ -1,0 +1,638 @@
+openapi: 3.0.3
+info:
+  title: TaskFlow API
+  version: 1.0.0
+  description: |
+    REST API for TaskFlow, a single-user task manager backed by SQLite.
+
+    - All JSON endpoints accept and return `application/json`.
+    - Request bodies are limited to 1 MiB. Unknown fields, trailing JSON, and empty bodies are rejected.
+    - The legacy `completed` boolean is still accepted; responses always derive `completed` from `status`.
+    - Search, filtering, sorting, and pagination are available on the task collection.
+    - Authentication is not implemented. Run TaskFlow locally or on a trusted network, or behind an authenticating proxy.
+    - CORS is disabled unless `CORS_ALLOWED_ORIGIN` is configured with an exact allowed origin.
+servers:
+  - url: http://localhost:8080
+    description: Local Go API
+tags:
+  - name: Health
+    description: Service and database connectivity checks.
+  - name: Tasks
+    description: Create, read, update, search, and delete tasks.
+  - name: Stats
+    description: Workspace aggregates for the dashboard.
+paths:
+  /health:
+    get:
+      tags: [Health]
+      summary: Service health check
+      description: Returns plain text when the API is running and the SQLite database responds to a ping.
+      responses:
+        "200":
+          description: API is running and the database is reachable.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: "TaskFlow API is running\n"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "503":
+          description: Database ping failed.
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: "TaskFlow API is unavailable\n"
+  /api/v1/tasks:
+    get:
+      tags: [Tasks]
+      summary: List tasks
+      description: |
+        Returns matching tasks. Without `page` or `page_size` the response is a JSON array,
+        preserving the original API contract. Supplying either pagination parameter returns
+        a paginated envelope instead.
+
+        Search is a case-insensitive substring match on `title` and `description`; `%` and `_`
+        are treated literally. Tasks without a due date always sort last when `sort=due_date`.
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Case-insensitive substring search on title and description.
+          schema:
+            type: string
+            maxLength: 200
+          example: launch
+        - name: status
+          in: query
+          required: false
+          description: Filter by exact task status.
+          schema:
+            $ref: "#/components/schemas/TaskStatus"
+        - name: priority
+          in: query
+          required: false
+          description: Filter by exact task priority.
+          schema:
+            $ref: "#/components/schemas/TaskPriority"
+        - name: sort
+          in: query
+          required: false
+          description: Sort field.
+          schema:
+            type: string
+            enum: [created_at, updated_at, due_date, title, priority, status]
+            default: created_at
+        - name: order
+          in: query
+          required: false
+          description: Sort direction.
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+        - name: page
+          in: query
+          required: false
+          description: Page number. Supplying `page` or `page_size` enables the paginated envelope.
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: page_size
+          in: query
+          required: false
+          description: Number of tasks per page. Supplying `page` or `page_size` enables the paginated envelope.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: Task array by default, or a paginated envelope when `page` or `page_size` is supplied.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: array
+                    items:
+                      $ref: "#/components/schemas/Task"
+                  - $ref: "#/components/schemas/PaginatedTasks"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    post:
+      tags: [Tasks]
+      summary: Create a task
+      description: |
+        Creates a task and returns `201 Created`. `title` is required. Omitted fields use defaults:
+        `description: ""`, `status: "todo"`, `priority: "medium"`, `due_date: null`.
+
+        Legacy payloads such as `{"title":"Task","completed":true}` remain supported.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTaskRequest"
+            examples:
+              modern:
+                summary: Modern payload
+                value:
+                  title: Prepare launch notes
+                  description: Summarise the release highlights for customers.
+                  status: in_progress
+                  priority: high
+                  due_date: "2026-12-30"
+              legacy:
+                summary: Legacy completed payload
+                value:
+                  title: Legacy task
+                  completed: true
+      responses:
+        "201":
+          description: Task created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/tasks/{id}:
+    parameters:
+      - $ref: "#/components/parameters/TaskId"
+    get:
+      tags: [Tasks]
+      summary: Get a task
+      responses:
+        "200":
+          description: Task found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    put:
+      tags: [Tasks]
+      summary: Replace a task
+      description: |
+        Full replacement. `title` is required and omitted optional fields reset to defaults
+        (`description: ""`, `status: "todo"`, `priority: "medium"`, `due_date: null`).
+
+        Status changes must follow the allowed transition table; invalid transitions return
+        `409 invalid_transition`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReplaceTaskRequest"
+            examples:
+              legacy:
+                summary: Legacy replacement
+                value:
+                  title: Completed task
+                  completed: true
+      responses:
+        "200":
+          description: Task replaced.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    patch:
+      tags: [Tasks]
+      summary: Partially update a task
+      description: |
+        Updates only the supplied fields. At least one field is required; an empty object returns
+        `400 validation_error`. Send `due_date: null` or `due_date: ""` to clear a due date.
+
+        Status changes must follow the allowed transition table. For `completed` without `status`,
+        `true` moves the task to `done` and `false` reopens a `done` task to `todo`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PatchTaskRequest"
+            examples:
+              statusChange:
+                summary: Move to in progress
+                value:
+                  status: in_progress
+              clearDueDate:
+                summary: Update priority and clear due date
+                value:
+                  priority: high
+                  due_date: null
+      responses:
+        "200":
+          description: Task updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalError"
+    delete:
+      tags: [Tasks]
+      summary: Delete a task
+      responses:
+        "204":
+          description: Task deleted; response body is empty.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /api/v1/stats:
+    get:
+      tags: [Stats]
+      summary: Workspace statistics
+      description: |
+        Returns aggregate counts for the dashboard. `active = total - completed`.
+        `overdue` counts non-done tasks due before today's UTC date; `due_soon` counts non-done
+        tasks due within the next 7 days inclusive. `completion_rate` is the rounded percentage
+        of tasks that are done (0 when there are no tasks).
+      responses:
+        "200":
+          description: Workspace statistics.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Stats"
+        "405":
+          $ref: "#/components/responses/MethodNotAllowed"
+        "500":
+          $ref: "#/components/responses/InternalError"
+components:
+  parameters:
+    TaskId:
+      name: id
+      in: path
+      required: true
+      description: Numeric task identifier.
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+      example: 1
+  responses:
+    BadRequest:
+      description: Malformed JSON, validation failure, or invalid task ID.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error: Title cannot be empty
+            code: validation_error
+            details:
+              title: Title cannot be empty
+    NotFound:
+      description: Task or route not found.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error: Task not found
+            code: not_found
+    Conflict:
+      description: The requested status transition is not allowed.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error: Cannot move task from "done" to "in_progress"
+            code: invalid_transition
+            details:
+              from: done
+              to: in_progress
+    MethodNotAllowed:
+      description: Method not supported for this route. The `Allow` header lists supported methods.
+      headers:
+        Allow:
+          schema:
+            type: string
+          example: "GET, POST"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error: Method not allowed
+            code: method_not_allowed
+    InternalError:
+      description: Unexpected server error. Technical details are logged server-side only.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+          example:
+            error: Internal server error
+            code: internal_error
+  schemas:
+    TaskStatus:
+      type: string
+      enum: [todo, in_progress, done]
+      description: Lifecycle state of a task.
+    TaskPriority:
+      type: string
+      enum: [low, medium, high]
+      description: Urgency assigned to a task.
+    Task:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - title
+        - description
+        - status
+        - priority
+        - completed
+        - due_date
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1
+        title:
+          type: string
+          maxLength: 200
+          example: Prepare launch notes
+        description:
+          type: string
+          maxLength: 5000
+          example: Summarise the release highlights for customers.
+        status:
+          $ref: "#/components/schemas/TaskStatus"
+        priority:
+          $ref: "#/components/schemas/TaskPriority"
+        completed:
+          type: boolean
+          description: Derived from status; true only when status is `done`.
+          example: false
+        due_date:
+          type: string
+          format: date
+          nullable: true
+          example: "2026-12-30"
+        created_at:
+          type: string
+          format: date-time
+          example: "2026-12-21T10:00:00Z"
+        updated_at:
+          type: string
+          format: date-time
+          example: "2026-12-21T10:05:00Z"
+    CreateTaskRequest:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Trimmed; must contain at least one non-whitespace character.
+          example: Prepare launch notes
+        description:
+          type: string
+          maxLength: 5000
+          default: ""
+          example: Summarise the release highlights for customers.
+        status:
+          $ref: "#/components/schemas/TaskStatus"
+        priority:
+          $ref: "#/components/schemas/TaskPriority"
+        completed:
+          type: boolean
+          description: |
+            Legacy alias. When status is omitted, true maps to `done` and false maps to `todo`.
+            When status is supplied, it must agree with `completed == (status == "done")`.
+        due_date:
+          type: string
+          format: date
+          nullable: true
+          description: Optional YYYY-MM-DD due date. Empty string or null omits the date.
+          example: "2026-12-30"
+    ReplaceTaskRequest:
+      type: object
+      additionalProperties: false
+      required: [title]
+      description: Full replacement payload. Omitted optional fields reset to defaults.
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+          example: Completed task
+        description:
+          type: string
+          maxLength: 5000
+          default: ""
+        status:
+          $ref: "#/components/schemas/TaskStatus"
+        priority:
+          $ref: "#/components/schemas/TaskPriority"
+        completed:
+          type: boolean
+          description: Legacy alias following the same rules as task creation.
+        due_date:
+          type: string
+          format: date
+          nullable: true
+          description: Optional YYYY-MM-DD due date. Empty string or null omits the date.
+    PatchTaskRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: Partial update; only supplied fields change. At least one field is required.
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+          maxLength: 5000
+          description: Send an empty string to clear the description.
+        status:
+          $ref: "#/components/schemas/TaskStatus"
+        priority:
+          $ref: "#/components/schemas/TaskPriority"
+        completed:
+          type: boolean
+          description: |
+            Legacy alias. With status, must agree with `completed == (status == "done")`.
+            Without status, true moves to `done`; false reopens a `done` task to `todo`.
+        due_date:
+          type: string
+          format: date
+          nullable: true
+          description: Set a YYYY-MM-DD date, or send null or an empty string to clear it.
+    PaginatedTasks:
+      type: object
+      required: [items, total, page, page_size, total_pages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Task"
+        total:
+          type: integer
+          minimum: 0
+          example: 42
+        page:
+          type: integer
+          minimum: 1
+          example: 1
+        page_size:
+          type: integer
+          minimum: 1
+          maximum: 100
+          example: 20
+        total_pages:
+          type: integer
+          minimum: 0
+          description: Zero when no tasks match.
+          example: 3
+    StatusCounts:
+      type: object
+      required: [todo, in_progress, done]
+      properties:
+        todo:
+          type: integer
+          minimum: 0
+        in_progress:
+          type: integer
+          minimum: 0
+        done:
+          type: integer
+          minimum: 0
+    PriorityCounts:
+      type: object
+      required: [low, medium, high]
+      properties:
+        low:
+          type: integer
+          minimum: 0
+        medium:
+          type: integer
+          minimum: 0
+        high:
+          type: integer
+          minimum: 0
+    Stats:
+      type: object
+      required:
+        - total
+        - active
+        - completed
+        - overdue
+        - due_soon
+        - completion_rate
+        - by_status
+        - by_priority
+      properties:
+        total:
+          type: integer
+          minimum: 0
+          example: 5
+        active:
+          type: integer
+          minimum: 0
+          description: Total minus completed.
+          example: 4
+        completed:
+          type: integer
+          minimum: 0
+          example: 1
+        overdue:
+          type: integer
+          minimum: 0
+          description: Non-done tasks due before today's UTC date.
+          example: 1
+        due_soon:
+          type: integer
+          minimum: 0
+          description: Non-done tasks due from today through the next 7 days (UTC dates).
+          example: 2
+        completion_rate:
+          type: integer
+          minimum: 0
+          maximum: 100
+          description: Rounded percentage of tasks that are done; 0 when there are no tasks.
+          example: 20
+        by_status:
+          $ref: "#/components/schemas/StatusCounts"
+        by_priority:
+          $ref: "#/components/schemas/PriorityCounts"
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: Human-readable error message.
+          example: Title cannot be empty
+        code:
+          type: string
+          description: Stable machine-readable error code.
+          enum:
+            - validation_error
+            - invalid_json
+            - invalid_id
+            - invalid_transition
+            - not_found
+            - method_not_allowed
+            - internal_error
+          example: validation_error
+        details:
+          type: object
+          additionalProperties:
+            type: string
+          description: Field-level validation messages, or transition `from`/`to` values.
+          example:
+            title: Title cannot be empty
